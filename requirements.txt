@@ -1,5 +1,16 @@
 torch
+torchvision
 diffusers
 transformers
 accelerate
 opencv-python
+peft
+torchmetrics
+matplotlib
+kaggle
+numpy
+cv2
+lpips
+torch-fidelity
+scikit-image
+wandb
