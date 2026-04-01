@@ -1,5 +1,4 @@
 import torch
-import torch.nn as nn
 import numpy as np
 from torchmetrics.multimodal.clip_score import CLIPScore
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
@@ -11,8 +10,10 @@ from transformers import CLIPProcessor, CLIPModel
 import cv2
 import os
 from PIL import Image
-import random
 
+NEGATIVE_PROMPT = ("face, eye, person, man, woman, human, skin, "
+                   "distorted features, uncanny, blurry background, "
+                   "low quality, extra limbs, watermark, text, uncanny")
 class AdvancedMetrics:
     def __init__(self, builder, device="cuda"):
         self.device = device
@@ -107,6 +108,12 @@ class AdvancedMetrics:
         scores_baseline_list = []
         scores_custom_list = []
         
+        scale_kwargs = {}
+        if self.builder.mode == "adapter":
+            scale_kwargs["adapter_conditioning_scale"] = 1.5
+        else:
+            scale_kwargs["controlnet_conditioning_scale"] = 0.7
+
         # 1. Pre-load Real Distribution for the classes in our test set
         # This fixes the 'real_tensor' issue by using the category pool
         test_labels = list(set([test_dataset[i]["label"] for i in range(len(test_dataset))]))
@@ -115,7 +122,7 @@ class AdvancedMetrics:
         for label in test_labels:
             class_path = os.path.join(photo_root, label)
             if os.path.exists(class_path):
-                for img_name in os.listdir(class_path)[:20]: # 20 photos per class is plenty
+                for img_name in os.listdir(class_path)[:50]: # 20 photos per class is plenty
                     img_real = Image.open(os.path.join(class_path, img_name)).convert("RGB")
                     self.add_to_fid(img_real, self.fid_baseline, is_real=True)
                     self.add_to_fid(img_real, self.fid_custom, is_real=True)
@@ -131,20 +138,40 @@ class AdvancedMetrics:
             with torch.no_grad():
                 # --- BASELINE GENERATION ---
                 img_base = self.builder.baseline_pipe(
-                    prompt, image=sketch_pil, num_inference_steps=20
-                ).images[0]
-                # Generate Custom (Your LoRA Model)
-                img_custom = self.builder.custom_pipe(
                     prompt, 
+                    negative_prompt=NEGATIVE_PROMPT,
                     image=sketch_pil, 
-                    num_inference_steps=20
+                    num_inference_steps=40,
+                    guidance_scale=8.0,
+                    **scale_kwargs
                 ).images[0]
+
+                # 2. Generate Custom (Your LoRA Model)
+                img_custom = self.builder.custom_pipe(
+                    prompt,
+                    negative_prompt=NEGATIVE_PROMPT,
+                    image=sketch_pil,
+                    num_inference_steps=40,
+                    guidance_scale=8.0,
+                    **scale_kwargs,
+                ).images[0]
+                # img_base = self.builder.baseline_pipe(
+                #     prompt, image=sketch_pil, num_inference_steps=80
+                # ).images[0]
+                # # Generate Custom (Your LoRA Model)
+                # img_custom = self.builder.custom_pipe(
+                #     prompt,
+                #     negative_prompt=NEGATIVE_PROMPT,
+                #     image=sketch_pil,
+                #     num_inference_steps=80,
+                #     **scale_kwargs,
+                #     guidance_scale=8.0,
+                # ).images[0]
 
             label = data['label']
-            class_photos = os.listdir(os.path.join(photo_root, label))
-            random_photo_path = os.path.join(photo_root, label, random.choice(class_photos))
-            real_photo_pil = Image.open(random_photo_path).convert("RGB")
+            real_photo_pil = Image.open(data['p_path']).convert("RGB")
 
+            # wandb.log({"NIQE_Score": custom_niqe})
             # Calculate LPIPS
             lpips_base = self.calculate_lpips(img_base, real_photo_pil)
             lpips_custom = self.calculate_lpips(img_custom, real_photo_pil)
@@ -186,7 +213,7 @@ class AdvancedMetrics:
                 "FID": self.fid_custom.compute().detach().item(),
                 "CLIP": np.mean(scores_custom_list).item(),
                 "Mean_SSIM": np.mean([r["ssim_custom"] for r in detailed_results]).item(),
-                "Mean_LPIPS": np.mean([r["lpips_custom"] for r in detailed_results]).item()
+                "Mean_LPIPS": np.mean([r["lpips_custom"] for r in detailed_results]).item(),
             }
         }
         

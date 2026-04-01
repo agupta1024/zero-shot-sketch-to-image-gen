@@ -9,7 +9,6 @@ torchmetrics
 matplotlib
 kaggle
 numpy
-cv2
 lpips
 torch-fidelity
 scikit-image

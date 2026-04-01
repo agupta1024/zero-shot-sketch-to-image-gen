@@ -1,24 +1,30 @@
 import torch
 from peft import LoraConfig
-from prepare_dataset.prepare_dataset import ZeroShotSketchDataset, SketchDataset
-from model.prepare_model import ModelBuilder
+from prepare_dataset.dataset import ZeroShotSketchDataset, SketchDataset
+from model.builder import ModelBuilder
 from model.train import ModelTraining
-from model.evaluate_model import AdvancedMetrics
+from model.evaluator import AdvancedMetrics
 from pathlib import Path
 import torch
-import argparse
 import wandb
-import json
+import argparse
+import signal
+import pdb
+import gc
 
-def print_trainable_parameters(model_builder):
-   trainable_params = sum(p.numel() for p in model_builder.get_trainable_params() if p.requires_grad)
-   all_params = sum(p.numel() for p in model_builder.unet.parameters()) + \
-               sum(p.numel() for p in model_builder.controlnet_base.parameters())
-   
-   print(f"--- TRAINING STATS ---")
-   print(f"Trainable Params: {trainable_params:,d}")
-   print(f"Total Params: {all_params:,d}")
-   print(f"Training %: {100 * trainable_params / all_params:.2f}%")
+def debug_signal_handler(sig, frame):
+    """
+    Interrupts the current execution and opens a pdb prompt 
+    at the exact line where the interrupt occurred.
+    """
+    print("\n[Interrupt] Pausing execution...")
+    # This specifically targets the frame that was interrupted
+    pdb.Pdb().set_trace(frame)
+
+# Register the SIGINT (Ctrl+C) handler
+signal.signal(signal.SIGINT, debug_signal_handler)
+
+
 def main():
    # ==========================================
    # CONFIGURATION & HYPER-PARAMETERS
@@ -29,23 +35,35 @@ def main():
       
    # Define the arguments that match your run_ablations script
    parser.add_argument("--train_model", action="store_true", help="Train oracle model to create checkpoints")
+   parser.add_argument("--num_epochs", type=int, default=12, help="Number of training epochs")
+   parser.add_argument("--num_train_classes", type=int, default=50, help="Number of training classes")
+   parser.add_argument("--lr", type=float, default=1e-4, help="Learning rate")
+   parser.add_argument("--lora_r", type=int, default=64, help="LoRA rank")
+   parser.add_argument("--run_name", type=str, default="default_run", help="Run name for wandb")
+   parser.add_argument("--proj_name", type=str, default="zsig-sketchy-lora", help="Project name for wandb")
 
    args = parser.parse_args()
    if args.train_model:
       load_pretrained = False
    else:
       load_pretrained = True
+   
    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-   LORA_RANK = 128
-   LEARNING_RATE = 1e-4
+   LORA_RANK = args.lora_r
+   LEARNING_RATE = args.lr
    BATCH_SIZE = 8
-   NUM_EPOCHS = 80
-   NUM_TRAIN_CLASSES = 80
+   NUM_EPOCHS = args.num_epochs
+   NUM_TRAIN_CLASSES = args.num_train_classes
    NUM_TEST_CLASSES = 20
 
+   SD_MODEL = "runwayml/stable-diffusion-v1-5"
+   CONTROLNET_CHECKPOINT = "lllyasviel/sd-controlnet-canny"
+   ADAPTER_CHECKPOINT = "TencentARC/t2iadapter_sketch_sd15v2"
+
    wandb.init(
-      project="zsig-tuberlin-lora",
+      project=args.proj_name,
+      name=f"{args.run_name}",
       config={
          "learning_rate": LEARNING_RATE,
          "epochs": NUM_EPOCHS,
@@ -53,27 +71,32 @@ def main():
          "lora_rank": LORA_RANK,
          "train_classes": NUM_TRAIN_CLASSES,
          "test_classes": NUM_TEST_CLASSES,
-         "model_checkpoint": "runwayml/stable-diffusion-v1-5",
-         "controlnet_checkpoint": "lllyasviel/sd-controlnet-scribble",
+         "model_checkpoint": SD_MODEL,
+         "controlnet_checkpoint": CONTROLNET_CHECKPOINT,
       }
    )
 
    DATA_PATH = Path("./kaggle_data/").resolve()
+   photo_dir = f'{DATA_PATH}/sketchy/photo/tx_000100000000'
+   sketch_dir = f'{DATA_PATH}/sketchy/sketch/tx_000100000000'
    # 3. Initialize Datasets
    dataset_obj = ZeroShotSketchDataset(
-      root_dir=DATA_PATH, 
+      photo_dir=photo_dir,
+      sketch_dir=sketch_dir,
       device = device
    )
    train_classes, test_classes = dataset_obj.get_train_test_split(dataset_obj.sketch_dir,
                                                                   n_train=NUM_TRAIN_CLASSES,
                                                                   n_test=NUM_TEST_CLASSES)
    train_dataset = SketchDataset(
-      root_dir=DATA_PATH, 
+      photo_dir=photo_dir,
+      sketch_dir=sketch_dir,
       class_list=train_classes,
       device = device
    )
    test_dataset = SketchDataset(
-      root_dir=DATA_PATH, 
+      photo_dir=photo_dir,
+      sketch_dir=sketch_dir,
       class_list=test_classes,
       device = device
    )
@@ -81,36 +104,40 @@ def main():
       r=LORA_RANK,
       lora_alpha=2*LORA_RANK,
       target_modules=["to_k", "to_q", "to_v", "to_out.0", # Attention layers
-                     "ff.net.0.proj", "ff.net.2"],
+                     "ff.net.0.proj", "ff.net.2",
+                     "conv1", "conv2", "conv_shortcut"],
    )
    model_params = {
-      'SD_MODEL': "runwayml/stable-diffusion-v1-5",
-      'CONTROLNET_CHECKPOINT' : "lllyasviel/sd-controlnet-scribble",
-      'SAVED_CONTROLNET' : "./controlnet-sketch-model",
+      'SD_MODEL': SD_MODEL,
+      'CONTROLNET_CHECKPOINT' : CONTROLNET_CHECKPOINT,
+      'ADAPTER_CHECKPOINT' : ADAPTER_CHECKPOINT,
+      'SAVED_CONTROLNET' : "./controlnet_adapter-sketch-model",
+      'SAVED_ADAPTER' : "./controlnet_adapter-sketch-model",
       'SAVED_LORA' : "./lora-sketch-model",
       'dtype' : torch.float32,
    }
-   builder = ModelBuilder(model_params, device, lora_config)
-   builder.build_baseline_pipe()
-   builder.build_custom_pipe(load_pretrained=load_pretrained)
-   print_trainable_parameters(builder)
-
+   builder = ModelBuilder(model_params, device, lora_config, load_pretrained=load_pretrained, load_adapter=True)
+   builder.print_trainable_parameters()
+   # breakpoint()
    if not load_pretrained:
       # Run Training
       trainer = ModelTraining(builder, learning_rate=LEARNING_RATE)
-      trainer.train(train_dataset, val_dataset=test_dataset, batch_size=BATCH_SIZE, num_epochs=NUM_EPOCHS)
+      trainer.train(train_dataset, val_dataset=test_dataset, load_adapter=True, batch_size=BATCH_SIZE, num_epochs=NUM_EPOCHS)
 
    # 3. Setup Pipes for Testing
    builder.unet.eval()
-   builder.controlnet_base.eval()
+   builder.controlnet_adapter.eval()
 
    print(f"Evaluating zero-shot performance on: {test_classes}")
 
    metrics = AdvancedMetrics(builder, device="cuda")
-   score = metrics.evaluate_model(test_dataset, './kaggle_data/TUBerlin/ImageResized_ready',num_samples=10)
+   score = metrics.evaluate_model(test_dataset, photo_dir, num_samples=10)
 
-   metrics.save_comparison_grid(score[0], "final_report_comparison.png")
-   print(score[1])
+   metrics.save_comparison_grid(score[0], f"final_report_comparison_{args.run_name}.png")
+   print(f"Final Report for {args.run_name}: {score[1]}")
+   del builder
+   torch.cuda.empty_cache() # Free GPU
+   gc.collect()
 
 if __name__ == "__main__":
    main()
