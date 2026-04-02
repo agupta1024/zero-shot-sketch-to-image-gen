@@ -13,3 +13,4 @@ lpips
 torch-fidelity
 scikit-image
 wandb
+prdc
