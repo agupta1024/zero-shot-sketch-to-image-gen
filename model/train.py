@@ -18,7 +18,7 @@ NEGATIVE_PROMPT = ("face, eye, person, man, woman, human, skin, "
 class ModelTraining:  # pylint: disable=too-many-instance-attributes
     """Encapsulates optimization, validation sampling, and checkpoint saving."""
 
-    def __init__(self, builder, learning_rate=1e-4, adapter_conditioning=1.0):
+    def __init__(self, builder, learning_rate=1e-4, adapter_conditioning=1.0, guidance=8.0):
         """Initialize training modules and runtime configuration."""
         # We pull the initialized components from your ModelBuilder
         self.builder = builder
@@ -33,6 +33,7 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
         self.val_pipe = self.builder.build_custom_pipe(load_adapter=True)
         self.val_pipe.set_progress_bar_config(disable=True)
         self.adapter_conditioning = adapter_conditioning
+        self.guidance = guidance
 
     def train(
         self,
@@ -44,6 +45,7 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
         """Run the main optimization loop with periodic visual validation."""
         scale_kwargs = {}
+        scale_kwargs["guidance_scale"] = self.guidance
         if load_adapter:
             scale_kwargs["adapter_conditioning_scale"] = self.adapter_conditioning
         else:
@@ -185,7 +187,6 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
                             image=sketch_pil,
                             num_inference_steps=40,
                             **scale_kwargs,
-                            guidance_scale=8.0,
                         ).images[0]
 
                     # Create a combined image (Sketch vs Result)
@@ -206,8 +207,8 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
             # 7. Save weights for Inference (disabled to save disk space)
             # self.unet.save_pretrained(f"./checkpoints/lora-epoch-{epoch}")
             # self.controlnet.save_pretrained(f"./checkpoints/controlnet-epoch-{epoch}")
-        self.unet.save_pretrained("./lora-sketch-model")
-        self.controlnet_adapter.save_pretrained("./controlnet_adapter-sketch-model")
+        #self.unet.save_pretrained("./lora-sketch-model")
+        #self.controlnet_adapter.save_pretrained("./controlnet_adapter-sketch-model")
 
     def compute_snr(self, noise_scheduler, timesteps):
         """

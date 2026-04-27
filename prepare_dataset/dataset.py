@@ -65,13 +65,6 @@ class SketchDataset(ZeroShotSketchDataset):
         if class_list is not None:
             self.add_samples_from_class(class_list)
         # --- Prompt Templates ---
-        # self.complex_templates = [
-        #     "A high-quality, 8k resolution photo of a {category}, studio lighting, sharp focus, isolated, no people.",
-        #     "A professional product photograph of a {category}, highly detailed textures, 4k, no human features.",
-        #     "A detailed {category} placed on a neutral table, cinematic composition, masterpiece, still life.",
-        #     "A real-world {category} shown with natural lighting, professional depth of field, non-human subject.",
-        #     "A sharp, macro-style photo of a {category}, rich colors and realistic materials, product shot."
-        # ]
         self.complex_templates = [
             "A professional product photograph of a {category}, professional product photograph, 8k, highly detailed textures, sharp focus, isolated.",
             "A sharp macro-style photo of a {category}, sharp macro-style photo, realistic materials, studio lighting, high resolution.",
@@ -79,14 +72,6 @@ class SketchDataset(ZeroShotSketchDataset):
             "A real-world {category}, real-world {category}, natural lighting, professional depth of field, sharp edges.",
             "High-quality 8k resolution photo of a {category}, high-quality 8k, realistic textures, cinematic lighting.",
         ]
-
-        # self.complex_templates = [
-        #     "A high-quality, 8k resolution photo of a {category}, studio lighting, sharp focus.",
-        #     "A professional product photograph of a {category}, highly detailed textures, 4k.",
-        #     "A detailed {category} placed on a neutral background, cinematic composition, masterpiece.",
-        #     "A real-world {category} shown with natural lighting and professional depth of field.",
-        #     "A sharp, macro-style photo of a {category}, rich colors and realistic materials."
-        # ]
 
     def add_samples_from_class(self, class_list):
         """Populate internal sample list for the selected class names."""
@@ -138,21 +123,19 @@ class SketchDataset(ZeroShotSketchDataset):
             "caption": prompt,
             "label": label,
             "p_path": photo_path,
+            'canny_sketch': self.get_canny_sketch(self.transform(photo)),
         }
 
     def get_canny_sketch(self, pixel_values):
         """Compute a 3-channel canny map tensor from normalized image tensor."""
-        # Convert [-1, 1] tensor to [0, 255] numpy
         img = pixel_values.cpu().numpy().transpose(1, 2, 0)
-
         img = ((img + 1.0) * 127.5).clip(0, 255).astype(np.uint8)
-        # pylint: disable=no-member
-        edge = cv2.Canny(img, 100, 200)
-        edge = np.stack([edge] * 3, axis=-1)
 
-        # 5. Back to Tensor (C, H, W) and normalize to [0, 1]
-        # Note: ControlNet expects conditioning in [0, 1] range
-        sketch = torch.from_numpy(edge).float().permute(2, 0, 1) / 255.0
+        edge = cv2.Canny(img, 100, 200)
+
+        # pylint: disable=no-member
+        # edge = np.stack([edge] * 3, axis=-1)
+        sketch = torch.from_numpy(edge).float().unsqueeze(0) / 255.0
 
         return sketch.to(self.device)
 

@@ -6,6 +6,7 @@ import signal
 import argparse
 from pathlib import Path
 import pdb
+import os
 
 import torch
 from peft import LoraConfig
@@ -38,14 +39,19 @@ def main():  # pylint: disable=too-many-locals
     # CONFIGURATION & HYPER-PARAMETERS
     # ==========================================
 
+    if os.getenv('GITHUB_ACTIONS') == 'true':   
+        os.environ["WANDB_MODE"] = "disabled"
+
     parser = argparse.ArgumentParser(description="ZSIG Sketchy Ablation Study")
 
     # Define the arguments that match your run_ablations script
     parser.add_argument("--train_model", action="store_true",
                         help="Train oracle model to create checkpoints")
+    parser.add_argument("--guidance", type=float, default=8.0,
+                        help="CFG strength")
     parser.add_argument("--num_epochs", type=int, default=12,
                         help="Number of training epochs")
-    parser.add_argument("--num_train_classes", type=int, default=50,
+    parser.add_argument("--num_train_classes", type=int, default=100,
                         help="Number of training classes")
     parser.add_argument("--adapter_conditioning", type=float, default=0.8,
                         help="Adapter conditioning strength")
@@ -125,7 +131,8 @@ def main():  # pylint: disable=too-many-locals
     if not load_pretrained:
         # Run Training
         trainer = ModelTraining(builder, learning_rate=args.lr,
-                                adapter_conditioning=args.adapter_conditioning)
+                                adapter_conditioning=args.adapter_conditioning,
+                                guidance=args.guidance)
         trainer.train(train_dataset, val_dataset=test_dataset,
                       load_adapter=True, batch_size=batch_size,
                       num_epochs=args.num_epochs)
@@ -144,9 +151,9 @@ def main():  # pylint: disable=too-many-locals
                               adapter_conditioning=args.adapter_conditioning,
                               num_samples_per_class=100,device=device)
 
-    score = metrics.evaluate_model(test_dataset, num_samples=100)
-    _ = metrics.calculate_prdc(test_dataset, photo_root=photo_dir,
-                                            new_generation=False)
+    score = metrics.evaluate_model(test_dataset, num_samples=100, guidance=args.guidance)
+    # _ = metrics.calculate_prdc(test_dataset, photo_root=photo_dir,
+    #                            guidance=args.guidance, new_generation=False)
 
     report_path = f"./ablation_results/final_report_comparison_{args.run_name}.png"
     metrics.save_comparison_grid(score[0], report_path)
@@ -154,16 +161,6 @@ def main():  # pylint: disable=too-many-locals
     with open(json_path, "w", encoding='utf-8') as f:
         json.dump(score[1], f, indent=4)
     print(f"Final Report for {args.run_name}: {score[1]}")
-
-    print(f"Generating new images on: {test_classes}")
-    image_gen_obj = GenerateImages(builder)
-    image_gen_obj.generate_samples(
-        test_dataset=test_dataset,
-        save_root=f"./generated_samples/{args.run_name}",
-        adapter_conditioning=args.adapter_conditioning,
-        use_custom=True,
-        num_samples_per_class=1,
-    )
 
     del builder
     torch.cuda.empty_cache()

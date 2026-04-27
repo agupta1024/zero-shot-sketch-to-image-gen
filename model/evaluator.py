@@ -37,14 +37,20 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         test_dataset=None,
         photo_root=None,
         adapter_conditioning=1.0,
+        guidance=8.0,
         num_samples_per_class=100,
         device="cuda",
         calculate_metrics=True,
+        custom_prompt="",
+        use_canny=False,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize evaluators, optionally generate samples, and precompute FID state."""
         self.device = device
         self.builder = builder
         self.num_samples_per_class = num_samples_per_class
+        self.generate_baseline_samples = generate_baseline_samples
+        self.generate_custom_samples = generate_custom_samples
+        self.custom_prompt = custom_prompt
 
         if use_timestamp:
             run_id = run_id + "_" + datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -54,23 +60,27 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         os.makedirs(self.eval_root_custom, exist_ok=True)
         os.makedirs(self.eval_root_baseline, exist_ok=True)
 
-        if generate_custom_samples:
+        if self.generate_custom_samples:
             print("Generating samples for custom model...")
             self.generate_samples(
                 test_dataset,
                 self.eval_root_custom,
                 num_samples_per_class,
                 adapter_conditioning,
+                guidance=guidance,
                 use_custom=True,
+                use_canny=use_canny,
             )
-        if generate_baseline_samples:
+        if self.generate_baseline_samples:
             print("Generating samples for baseline model...")
             self.generate_samples(
                 test_dataset,
                 self.eval_root_baseline,
                 num_samples_per_class,
                 adapter_conditioning,
+                guidance=guidance,
                 use_custom=False,
+                use_canny=use_canny,
             )
 
         if calculate_metrics:
@@ -109,13 +119,17 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
 
         for label in test_labels:
             class_path = os.path.join(photo_root, label)
-            self.add_to_fid(class_path, self.fid_baseline, is_real=True)
-            self.add_to_fid(class_path, self.fid_custom, is_real=True)
+            if self.generate_baseline_samples:
+                self.add_to_fid(class_path, self.fid_baseline, is_real=True)
+            if self.generate_custom_samples:
+                self.add_to_fid(class_path, self.fid_custom, is_real=True)
 
-            img_path_custom = os.path.join(self.eval_root_custom, label)
-            self.add_to_fid(img_path_custom, self.fid_custom, is_real=False)
-            img_path_baseline = os.path.join(self.eval_root_baseline, label)
-            self.add_to_fid(img_path_baseline, self.fid_baseline, is_real=False)
+                img_path_custom = os.path.join(self.eval_root_custom, label)
+                self.add_to_fid(img_path_custom, self.fid_custom, is_real=False)
+
+            if self.generate_baseline_samples:
+                img_path_baseline = os.path.join(self.eval_root_baseline, label)
+                self.add_to_fid(img_path_baseline, self.fid_baseline, is_real=False)
 
     def generate_samples(
         self,
@@ -123,13 +137,16 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         save_root,
         num_samples_per_class,
         adapter_conditioning=1.0,
+        guidance=8.0,
         use_custom=True,
+        use_canny=False,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         """Generate and save synthetic samples grouped by class."""
         pipe = self.builder.custom_pipe if use_custom else self.builder.baseline_pipe
         test_labels = sorted({test_dataset[i]["label"] for i in range(len(test_dataset))})
 
         scale_kwargs = {}
+        scale_kwargs["guidance_scale"] = guidance
         if self.builder.mode == "adapter":
             scale_kwargs["adapter_conditioning_scale"] = adapter_conditioning
         else:
@@ -147,8 +164,13 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
 
             for idx in tqdm(target_indices, desc=f"Generating {label}"):
                 data = test_dataset[idx]
-                sketch_pil = transforms.ToPILImage()(data["conditioning_pixel_values"] * 0.5 + 0.5)
+                if use_canny:
+                    sketch_pil = transforms.ToPILImage()(data["canny_sketch"])
+                else:
+                    sketch_pil = transforms.ToPILImage()(data["conditioning_pixel_values"] * 0.5 + 0.5)
                 prompt = data["caption"]
+                if self.custom_prompt != "":
+                    prompt = self.custom_prompt.format(label=data["label"])
 
                 with torch.no_grad():
                     img_gen = pipe(
@@ -156,7 +178,6 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                         negative_prompt=NEGATIVE_PROMPT,
                         image=sketch_pil,
                         num_inference_steps=40,
-                        guidance_scale=8.0,
                         **scale_kwargs,
                     ).images[0]
 
@@ -264,6 +285,8 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         test_dataset,
         num_samples=100,
         adapter_conditioning=0.8,
+        guidance=8.0,
+        use_canny=False,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         """Run evaluation loop and report summary metrics for baseline/custom."""
 
@@ -272,6 +295,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         scores_custom_list = []
 
         scale_kwargs = {}
+        scale_kwargs["guidance_scale"] = guidance
         if self.builder.mode == "adapter":
             scale_kwargs["adapter_conditioning_scale"] = adapter_conditioning
         else:
@@ -283,74 +307,83 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         np_indices = np.random.randint(0, len(test_dataset), size=num_samples)
         for i in np_indices:
             data = test_dataset[i]
-            sketch_pil = transforms.ToPILImage()(data["conditioning_pixel_values"] * 0.5 + 0.5)
+            if use_canny:
+                sketch_pil = transforms.ToPILImage()(data["canny_sketch"])
+            else:
+                sketch_pil = transforms.ToPILImage()(data["conditioning_pixel_values"] * 0.5 + 0.5)
             prompt = data["caption"]
+            if self.custom_prompt != "":
+                prompt = self.custom_prompt.format(label=data["label"])
+
 
             with torch.no_grad():
-                img_base = self.builder.baseline_pipe(
-                    prompt,
-                    negative_prompt=NEGATIVE_PROMPT,
-                    image=sketch_pil,
-                    num_inference_steps=40,
-                    guidance_scale=8.0,
-                    **scale_kwargs,
-                ).images[0]
-
-                img_custom = self.builder.custom_pipe(
-                    prompt,
-                    negative_prompt=NEGATIVE_PROMPT,
-                    image=sketch_pil,
-                    num_inference_steps=40,
-                    guidance_scale=8.0,
-                    **scale_kwargs,
-                ).images[0]
+                if self.generate_baseline_samples:
+                    img_base = self.builder.baseline_pipe(
+                        prompt,
+                        negative_prompt=NEGATIVE_PROMPT,
+                        image=sketch_pil,
+                        num_inference_steps=40,
+                        **scale_kwargs,
+                    ).images[0]
+                if self.generate_custom_samples:
+                    img_custom = self.builder.custom_pipe(
+                        prompt,
+                        negative_prompt=NEGATIVE_PROMPT,
+                        image=sketch_pil,
+                        num_inference_steps=40,
+                        **scale_kwargs,
+                    ).images[0]
 
             real_photo_pil = Image.open(data["p_path"]).convert("RGB")
-            lpips_base = self.calculate_lpips(img_base, real_photo_pil)
-            lpips_custom = self.calculate_lpips(img_custom, real_photo_pil)
-            ssim_base = self.calculate_ssim(sketch_pil, img_base)
-            ssim_custom = self.calculate_ssim(sketch_pil, img_custom)
-
-            clip_b = self.calculate_metrics(img_base, prompt)
-            clip_c = self.calculate_metrics(img_custom, prompt)
-            scores_baseline_list.append(clip_b)
-            scores_custom_list.append(clip_c)
-
+            lpips_base, clip_b = None, None
+            lpips_custom, clip_c = None, None
+            if self.generate_baseline_samples:
+                lpips_base = self.calculate_lpips(img_base, real_photo_pil)
+                clip_b = self.calculate_metrics(img_base, prompt)
+                scores_baseline_list.append(clip_b)
+            if self.generate_custom_samples:
+                lpips_custom = self.calculate_lpips(img_custom, real_photo_pil)
+                clip_c = self.calculate_metrics(img_custom, prompt)
+                scores_custom_list.append(clip_c)
+            images = [sketch_pil]
+            if self.generate_baseline_samples:
+                images = images + [img_base]
+            if self.generate_custom_samples:
+                images = images + [img_custom]
             detailed_results.append(
                 {
                     "label": data["label"],
                     "prompt": prompt,
-                    "images": [sketch_pil, img_base, img_custom],
-                    "ssim_base": ssim_base,
-                    "ssim_custom": ssim_custom,
-                    "clip_base": clip_b,
-                    "clip_custom": clip_c,
-                    "lpips_base": lpips_base,
-                    "lpips_custom": lpips_custom,
+                    "images": images,
+                    "clip_base": clip_b if clip_b is not None else 0.0,
+                    "clip_custom": clip_c if clip_c is not None else 0.0,
+                    "lpips_base": lpips_base if lpips_base is not None else 0.0,
+                    "lpips_custom": lpips_custom if lpips_custom is not None else 0.0,
                 }
             )
-            print(
-                f"Sample {i} | {data['label']} | "
-                f"Base SSIM: {ssim_base:.3f} | Cust SSIM: {ssim_custom:.3f}"
-            )
-
+        baseline, custom_lora = {}, {}
+        if self.generate_baseline_samples:
+            avg_clip_baseline = np.mean(scores_baseline_list).item()
+            avg_lpips_baseline = np.mean([r["lpips_base"] for r in detailed_results]).item()
+            print(f"Average CLIP Baseline: {avg_clip_baseline:.4f}")
+            print(f"Average LPIPS Baseline: {avg_lpips_baseline:.4f}")
+            print(f"FID Baseline: {self.fid_baseline.compute().item():.4f}")
+            baseline = {"CLIP": avg_clip_baseline, "LPIPS": avg_lpips_baseline, "FID": self.fid_baseline.compute().item()}
+        if self.generate_custom_samples:
+            avg_clip_custom = np.mean(scores_custom_list).item()
+            avg_lpips_custom = np.mean([r["lpips_custom"] for r in detailed_results]).item()
+            print(f"Average CLIP Custom: {avg_clip_custom:.4f}")
+            print(f"Average LPIPS Custom: {avg_lpips_custom:.4f}")
+            print(f"FID Custom: {self.fid_custom.compute().item():.4f}")
+            custom_lora = {"CLIP": avg_clip_custom, "LPIPS": avg_lpips_custom, "FID": self.fid_custom.compute().item()}
         stats = {
-            "baseline": {
-                "FID": self.fid_baseline.compute().detach().item(),
-                "CLIP": np.mean(scores_baseline_list).item(),
-                "Mean_SSIM": np.mean([r["ssim_base"] for r in detailed_results]).item(),
-                "Mean_LPIPS": np.mean([r["lpips_base"] for r in detailed_results]).item(),
-            },
-            "custom_lora": {
-                "FID": self.fid_custom.compute().detach().item(),
-                "CLIP": np.mean(scores_custom_list).item(),
-                "Mean_SSIM": np.mean([r["ssim_custom"] for r in detailed_results]).item(),
-                "Mean_LPIPS": np.mean([r["lpips_custom"] for r in detailed_results]).item(),
-            },
+            "baseline": baseline,
+            "custom_lora": custom_lora
         }
-        return detailed_results, stats
+        return detailed_results, stats           
 
-    def calculate_prdc(self, test_dataset, photo_root, new_generation=False):
+    def calculate_prdc(self, test_dataset, photo_root, new_generation=False,
+                       adapter_conditioning=0.8, guidance=8.0):
         """Compute per-class PRDC for custom and baseline generated features."""
         if new_generation:
             print("Generating new samples for PRDC evaluation...")
@@ -358,7 +391,10 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                 test_dataset,
                 self.eval_root_custom,
                 self.num_samples_per_class,
+                adapter_conditioning=0.8,
+                guidance=guidance,
                 use_custom=True,
+                use_canny=False,
             )
 
         test_labels = sorted({test_dataset[i]["label"] for i in range(len(test_dataset))})
@@ -415,13 +451,19 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         """Save side-by-side sketch/baseline/custom comparison grid image."""
         num_samples = len(results)
         _, axes = plt.subplots(num_samples, 3, figsize=(15, 5 * num_samples))
-
-        cols = ["Input Sketch", "Baseline (SD 1.5)", "My Model (LoRA)"]
+        cols = ["Input Sketch"]
+        if self.generate_baseline_samples:
+            cols = cols + ["Baseline (SD 1.5)"]
+        if self.generate_custom_samples:
+            cols = cols + ["My Model (LoRA)"]
 
         for i, res in enumerate(results):
             for j, img in enumerate(res["images"]):
                 ax = axes[i, j] if num_samples > 1 else axes[j]
-                ax.imshow(img)
+                if j == 0:
+                    ax.imshow(img, cmap='gray')
+                else:
+                    ax.imshow(img)
                 ax.axis("off")
 
                 if i == 0:
@@ -432,22 +474,6 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                         10,
                         30,
                         f"Prompt: {res['label']}",
-                        color="white",
-                        backgroundcolor="black",
-                    )
-                if j == 1:
-                    ax.text(
-                        10,
-                        30,
-                        f"CLIP: {res['clip_base']:.2f}",
-                        color="white",
-                        backgroundcolor="black",
-                    )
-                if j == 2:
-                    ax.text(
-                        10,
-                        30,
-                        f"CLIP: {res['clip_custom']:.2f}",
                         color="white",
                         backgroundcolor="black",
                     )
