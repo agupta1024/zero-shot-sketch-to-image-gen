@@ -46,11 +46,11 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
     # Define the arguments that match your run_ablations script
     parser.add_argument("--train_model", action="store_true",
                         help="Train oracle model to create checkpoints")
-    parser.add_argument("--guidance", type=float, default=8.0,
+    parser.add_argument("--guidance", type=float, default=5.0,
                         help="CFG strength")
-    parser.add_argument("--num_epochs", type=int, default=12,
+    parser.add_argument("--num_epochs", type=int, default=2,
                         help="Number of training epochs")
-    parser.add_argument("--num_train_classes", type=int, default=100,
+    parser.add_argument("--num_train_classes", type=int, default=2,
                         help="Number of training classes")
     parser.add_argument("--adapter_conditioning", type=float, default=0.8,
                         help="Adapter conditioning strength")
@@ -65,9 +65,11 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
 
     args = parser.parse_args()
     load_pretrained = not args.train_model
+    if os.getenv('GITHUB_ACTIONS') == 'true':
+        load_pretrained = False
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     batch_size = 8
-    num_test_classes = 20
+    num_test_classes = 2
 
     sd_model = "runwayml/stable-diffusion-v1-5"
     controlnet_checkpoint = "lllyasviel/sd-controlnet-canny"
@@ -90,8 +92,8 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
 
     # ##################  Dataset Preparation #########################
     data_path = Path("./kaggle_data/").resolve()
-    photo_dir = f'{data_path}/sketchy/photo/tx_000100000000'
-    sketch_dir = f'{data_path}/sketchy/sketch/tx_000100000000'
+    photo_dir = f'{data_path}/sketchy/mini_dataset/photo/tx_000100000000'
+    sketch_dir = f'{data_path}/sketchy/mini_dataset/sketch/tx_000100000000'
 
     dataset_obj = ZeroShotSketchDataset(photo_dir=photo_dir,sketch_dir=sketch_dir,device=device)
     train_classes, test_classes = dataset_obj.get_train_test_split(dataset_obj.sketch_dir,
@@ -137,20 +139,22 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
                       num_epochs=args.num_epochs)
 
     # #################### Run Evaluation #####################
+    # Load the best model checkpoint for evaluation
+    builder = ModelBuilder(model_params, device, lora_cfg,
+                           load_pretrained=True,load_adapter=True)
     builder.unet.eval()
     builder.controlnet_adapter.eval()
 
     print(f"Evaluating zero-shot performance on: {test_classes}")
-   #  val_timestamp = '_20260401_162324'
     val_timestamp = ''
     run_id = args.run_name + val_timestamp
     metrics = AdvancedMetrics(builder, run_id=run_id, use_timestamp=False,
                               generate_custom_samples=True,generate_baseline_samples=True,
                               test_dataset=test_dataset, photo_root=photo_dir,
                               adapter_conditioning=args.adapter_conditioning,
-                              num_samples_per_class=100,device=device)
+                              num_samples_per_class=2,device=device)
 
-    score = metrics.evaluate_model(test_dataset, num_samples=100, guidance=args.guidance)
+    score = metrics.evaluate_model(test_dataset, num_samples=2, guidance=args.guidance)
     # _ = metrics.calculate_prdc(test_dataset, photo_root=photo_dir,
     #                            guidance=args.guidance, new_generation=False)
 

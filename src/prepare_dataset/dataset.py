@@ -95,6 +95,9 @@ class SketchDataset(ZeroShotSketchDataset):
             p_file = f"{photo_id}.jpg"
             p_path = os.path.join(photo_dir, cls, p_file)
             # print(f"Adding Sample - Sketch: {s_path} | Photo: {p_path} | Label: {cls}")
+            if not os.path.exists(s_path) or not os.path.exists(p_path):
+                print(f"Warning: Missing file for class {cls} - Sketch: {s_path} | Photo: {p_path}. Skipping this sample.")
+                continue
             self.samples.append((s_path, p_path, cls))
 
     def __len__(self):
@@ -131,10 +134,7 @@ class SketchDataset(ZeroShotSketchDataset):
         img = pixel_values.cpu().numpy().transpose(1, 2, 0)
         img = ((img + 1.0) * 127.5).clip(0, 255).astype(np.uint8)
 
-        edge = cv2.Canny(img, 100, 200)
-
-        # pylint: disable=no-member
-        # edge = np.stack([edge] * 3, axis=-1)
+        edge = cv2.Canny(img, 100, 200) # pylint: disable=no-member
         sketch = torch.from_numpy(edge).float().unsqueeze(0) / 255.0
 
         return sketch.to(self.device)

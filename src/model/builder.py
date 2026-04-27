@@ -82,8 +82,10 @@ class ModelBuilder:  # pylint: disable=too-many-instance-attributes
                 self.model_parameters["CONTROLNET_CHECKPOINT"],
             ).to(self.device)
         else:
+            print("************* Loading Adapter for Training... *************")
             self.controlnet_adapter = T2IAdapter.from_pretrained(
                 self.model_parameters["ADAPTER_CHECKPOINT"],
+                weight_name="diffusion_pytorch_model.bin",
                 torch_dtype=self.dtype,
                 use_safetensors=False,
             ).to(self.device)

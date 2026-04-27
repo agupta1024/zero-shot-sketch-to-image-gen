@@ -15,7 +15,7 @@ from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 from torchvision import transforms
 from tqdm import tqdm
 from transformers import CLIPModel, CLIPProcessor
-
+# pylint: disable=duplicate-code
 
 NEGATIVE_PROMPT = (
     "face, eye, person, man, woman, human, skin, "
