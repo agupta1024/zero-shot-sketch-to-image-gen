@@ -167,7 +167,8 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                 if use_canny:
                     sketch_pil = transforms.ToPILImage()(data["canny_sketch"])
                 else:
-                    sketch_pil = transforms.ToPILImage()(data["conditioning_pixel_values"] * 0.5 + 0.5)
+                    pixel_values = data["conditioning_pixel_values"] * 0.5 + 0.5
+                    sketch_pil = transforms.ToPILImage()(pixel_values)
                 prompt = data["caption"]
                 if self.custom_prompt != "":
                     prompt = self.custom_prompt.format(label=data["label"])
@@ -287,7 +288,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         adapter_conditioning=0.8,
         guidance=8.0,
         use_canny=False,
-    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-statements
         """Run evaluation loop and report summary metrics for baseline/custom."""
 
         detailed_results = []
@@ -368,22 +369,25 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
             print(f"Average CLIP Baseline: {avg_clip_baseline:.4f}")
             print(f"Average LPIPS Baseline: {avg_lpips_baseline:.4f}")
             print(f"FID Baseline: {self.fid_baseline.compute().item():.4f}")
-            baseline = {"CLIP": avg_clip_baseline, "LPIPS": avg_lpips_baseline, "FID": self.fid_baseline.compute().item()}
+            baseline = {"CLIP": avg_clip_baseline, "LPIPS": avg_lpips_baseline,
+                        "FID": self.fid_baseline.compute().item()}
         if self.generate_custom_samples:
             avg_clip_custom = np.mean(scores_custom_list).item()
             avg_lpips_custom = np.mean([r["lpips_custom"] for r in detailed_results]).item()
             print(f"Average CLIP Custom: {avg_clip_custom:.4f}")
             print(f"Average LPIPS Custom: {avg_lpips_custom:.4f}")
             print(f"FID Custom: {self.fid_custom.compute().item():.4f}")
-            custom_lora = {"CLIP": avg_clip_custom, "LPIPS": avg_lpips_custom, "FID": self.fid_custom.compute().item()}
+            custom_lora = {"CLIP": avg_clip_custom, "LPIPS": avg_lpips_custom,
+                           "FID": self.fid_custom.compute().item()}
         stats = {
             "baseline": baseline,
             "custom_lora": custom_lora
         }
-        return detailed_results, stats           
+        return detailed_results, stats
 
     def calculate_prdc(self, test_dataset, photo_root, new_generation=False,
                        adapter_conditioning=0.8, guidance=8.0):
+        # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         """Compute per-class PRDC for custom and baseline generated features."""
         if new_generation:
             print("Generating new samples for PRDC evaluation...")
@@ -391,7 +395,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                 test_dataset,
                 self.eval_root_custom,
                 self.num_samples_per_class,
-                adapter_conditioning=0.8,
+                adapter_conditioning=adapter_conditioning,
                 guidance=guidance,
                 use_custom=True,
                 use_canny=False,

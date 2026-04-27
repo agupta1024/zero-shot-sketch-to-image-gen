@@ -12,11 +12,10 @@ import torch
 from peft import LoraConfig
 import wandb
 
-from prepare_dataset.dataset import ZeroShotSketchDataset, SketchDataset
-from model.builder import ModelBuilder
-from model.train import ModelTraining
-from model.evaluator import AdvancedMetrics
-from model.inference import GenerateImages
+from src.prepare_dataset.dataset import ZeroShotSketchDataset, SketchDataset
+from src.model.builder import ModelBuilder
+from src.model.train import ModelTraining
+from src.model.evaluator import AdvancedMetrics
 
 
 def debug_signal_handler(sig, frame):  # pylint: disable=unused-argument
@@ -33,13 +32,13 @@ def debug_signal_handler(sig, frame):  # pylint: disable=unused-argument
 signal.signal(signal.SIGINT, debug_signal_handler)
 
 
-def main():  # pylint: disable=too-many-locals
+def main():  # pylint: disable=too-many-locals,too-many-statements
     """Main entry point for training and evaluation pipeline."""
     # ==========================================
     # CONFIGURATION & HYPER-PARAMETERS
     # ==========================================
 
-    if os.getenv('GITHUB_ACTIONS') == 'true':   
+    if os.getenv('GITHUB_ACTIONS') == 'true':
         os.environ["WANDB_MODE"] = "disabled"
 
     parser = argparse.ArgumentParser(description="ZSIG Sketchy Ablation Study")
