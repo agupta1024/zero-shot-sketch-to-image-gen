@@ -158,17 +158,22 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
                     'SAVED_LORA': lora_sketch_model_dir,
                     'dtype': model_dtype,
                     }
-    builder = ModelBuilder(model_params, device, lora_cfg,
-                           load_pretrained=load_pretrained,load_adapter=True)
+    builder = ModelBuilder(
+        model_params,
+        device,
+        lora_cfg,
+        load_pretrained=load_pretrained,
+        load_adapter=True,
+    )
     builder.print_trainable_parameters()
-    # if not load_pretrained:
-    #     # Run Training
-    #     trainer = ModelTraining(builder, learning_rate=args.lr,
-    #                             adapter_conditioning=args.adapter_conditioning,
-    #                             guidance=args.guidance)
-    #     trainer.train(train_dataset, val_dataset=test_dataset,
-    #                   load_adapter=True, batch_size=batch_size,
-    #                   num_epochs=num_epochs)
+    if not load_pretrained:
+        # Run Training
+        trainer = ModelTraining(builder, learning_rate=args.lr,
+                                adapter_conditioning=args.adapter_conditioning,
+                                guidance=args.guidance)
+        trainer.train(train_dataset, val_dataset=test_dataset,
+                      load_adapter=True, batch_size=batch_size,
+                      num_epochs=num_epochs)
 
     # #################### Run Evaluation #####################
     # Load the best model checkpoint for evaluation
@@ -177,8 +182,13 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
         torch.cuda.empty_cache()
         gc.collect()
         lora_cfg = base_lora_config
-        builder = ModelBuilder(model_params, device, lora_cfg,
-                           load_pretrained=True,load_adapter=True)
+        builder = ModelBuilder(
+            model_params,
+            device,
+            lora_cfg,
+            load_pretrained=True,
+            load_adapter=True,
+        )
         builder.print_trainable_parameters()
 
     builder.unet.eval()
@@ -187,16 +197,31 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
     print(f"Evaluating zero-shot performance on: {test_classes}")
     val_timestamp = ''
     run_id = args.run_name + val_timestamp
-    metrics = AdvancedMetrics(builder, run_id=run_id, use_timestamp=False,
-                              generate_custom_samples=True,generate_baseline_samples=True,
-                              test_dataset=test_dataset, photo_root=photo_dir,
-                              adapter_conditioning=args.adapter_conditioning,
-                              num_samples_per_class=num_samples_per_class,device=device,
-                              num_inference_steps=num_inference_steps)
+    metrics = AdvancedMetrics(
+        builder,
+        run_id=run_id,
+        use_timestamp=False,
+        generate_custom_samples=True,
+        generate_baseline_samples=True,
+        test_dataset=test_dataset,
+        photo_root=photo_dir,
+        adapter_conditioning=args.adapter_conditioning,
+        num_samples_per_class=num_samples_per_class,
+        device=device,
+        num_inference_steps=num_inference_steps,
+    )
 
-    score = metrics.evaluate_model(test_dataset, num_samples=num_samples_per_class, guidance=args.guidance)
-    _ = metrics.calculate_prdc(test_dataset, photo_root=photo_dir,
-                               guidance=args.guidance, new_generation=False)
+    score = metrics.evaluate_model(
+        test_dataset,
+        num_samples=num_samples_per_class,
+        guidance=args.guidance,
+    )
+    _ = metrics.calculate_prdc(
+        test_dataset,
+        photo_root=photo_dir,
+        guidance=args.guidance,
+        new_generation=False,
+    )
 
     report_path = f"./ablation_results/final_report_comparison_{args.run_name}.png"
     metrics.save_comparison_grid(score[0], report_path)

@@ -1,6 +1,7 @@
 """Model assembly utilities for SD, Adapter/ControlNet, and LoRA pipelines."""
 
 import os
+import subprocess
 import torch
 from diffusers import (
     AutoencoderKL,
@@ -16,6 +17,17 @@ from diffusers import (
 from peft import get_peft_model
 from transformers import CLIPTextModel, CLIPTokenizer
 
+def fix_git_lfs():
+    """Forces git lfs to pull the heavy weights locally during runtime."""
+    print("Attempting to pull Git LFS weights via Python...")
+    try:
+        # Initialize LFS
+        subprocess.run(["git", "lfs", "install"], check=True)
+        # Pull the actual files to replace the tiny text pointers
+        subprocess.run(["git", "lfs", "pull"], check=True)
+        print("Git LFS pull successful!")
+    except subprocess.CalledProcessError as e:
+        print(f"Warning: Git LFS command failed. Error: {e}")
 
 class ModelBuilder:  # pylint: disable=too-many-instance-attributes
     """Builds training/evaluation models and generation pipelines."""
@@ -44,6 +56,8 @@ class ModelBuilder:  # pylint: disable=too-many-instance-attributes
         self.custom_pipe = None
         self.baseline_pipe = None
 
+        if os.getenv('GITHUB_ACTIONS') == 'true':
+            fix_git_lfs()
         self.build_custom_model(load_adapter=load_adapter)
         self.build_baseline_pipe()
         self.build_custom_pipe(

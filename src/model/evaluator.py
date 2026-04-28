@@ -44,7 +44,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         custom_prompt="",
         use_canny=False,
         num_inference_steps=40,
-    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         """Initialize evaluators, optionally generate samples, and precompute FID state."""
         self.device = device
         self.builder = builder
