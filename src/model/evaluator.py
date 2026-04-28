@@ -472,6 +472,9 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
 
     def save_comparison_grid(self, results, save_path="results_grid.png"):
         """Save side-by-side sketch/baseline/custom comparison grid image."""
+        if os.getenv('GITHUB_ACTIONS') == 'true':
+            print("Skipping comparison grid generation in CI environment.")
+            return
         num_samples = len(results)
         _, axes = plt.subplots(num_samples, 3, figsize=(15, 5 * num_samples))
         cols = ["Input Sketch"]
