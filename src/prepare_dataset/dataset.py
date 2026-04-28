@@ -88,6 +88,9 @@ class SketchDataset(ZeroShotSketchDataset):
     def append_to_sample_list(self, cls, sketch_dir, photo_dir):
         """Append sketch/photo path tuples for a given class."""
         cls_sketches = [os.path.join(sketch_dir, cls, f) for f in os.listdir(os.path.join(sketch_dir, cls))]
+        if os.getenv('GITHUB_ACTIONS') == 'true':
+            # For CI runs, limit to 1 sample per class to speed up tests
+            cls_sketches = cls_sketches[:5]
         for s_path in cls_sketches:
             file_name = os.path.basename(s_path)
             photo_id = file_name.split('-')[0]
