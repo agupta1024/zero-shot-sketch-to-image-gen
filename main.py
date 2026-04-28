@@ -138,7 +138,7 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
         num_epochs = 1
         batch_size = 2
         num_samples_per_class = 1
-        num_inference_steps = 5
+        num_inference_steps = 1
 
         ci_lora_config = LoraConfig(
             r=4,

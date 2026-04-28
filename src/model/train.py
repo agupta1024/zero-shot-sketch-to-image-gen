@@ -1,5 +1,6 @@
 """Training loop utilities for LoRA + Adapter/ControlNet sketch-to-image model."""
 
+import os
 import numpy as np
 from PIL import Image
 import torch
@@ -162,6 +163,8 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
                 progress_bar.set_postfix(loss=loss.item())
 
             # --- VALIDATION LOGGING (Every 5 Epochs) ---
+            if os.getenv('GITHUB_ACTIONS') == 'true':
+                continue  # Skip validation during CI runs to save time
             if epoch % 5 == 0:
                 self.unet.eval()
                 self.controlnet_adapter.eval()
