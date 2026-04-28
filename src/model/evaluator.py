@@ -66,6 +66,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
             print("CI Environment detected: Limiting sample \
                   generation for faster tests.")
             self.generate_baseline_samples = False
+            self.generate_custom_samples = False
 
         if self.generate_custom_samples:
             print("Generating samples for custom model...")
@@ -89,8 +90,6 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                 use_custom=False,
                 use_canny=use_canny,
             )
-        if os.getenv('GITHUB_ACTIONS') == 'true':
-            self.generate_custom_samples = False
 
         if calculate_metrics and not os.getenv('GITHUB_ACTIONS') == 'true':
             self.calculate_fid(test_dataset=test_dataset, photo_root=photo_root)
