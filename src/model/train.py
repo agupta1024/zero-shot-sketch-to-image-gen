@@ -43,7 +43,7 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
         batch_size=1,
         load_adapter=True,
         num_epochs=10,
-    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+    ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements,too-many-branches
         """Run the main optimization loop with periodic visual validation."""
         scale_kwargs = {}
         scale_kwargs["guidance_scale"] = self.guidance
