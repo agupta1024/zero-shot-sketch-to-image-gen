@@ -43,6 +43,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         calculate_metrics=True,
         custom_prompt="",
         use_canny=False,
+        num_inference_steps=40,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments
         """Initialize evaluators, optionally generate samples, and precompute FID state."""
         self.device = device
@@ -51,6 +52,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         self.generate_baseline_samples = generate_baseline_samples
         self.generate_custom_samples = generate_custom_samples
         self.custom_prompt = custom_prompt
+        self.num_inference_steps = num_inference_steps
 
         if use_timestamp:
             run_id = run_id + "_" + datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -83,8 +85,9 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                 use_canny=use_canny,
             )
 
-        if calculate_metrics:
+        if calculate_metrics and not os.getenv('GITHUB_ACTIONS') == 'true':
             self.calculate_fid(test_dataset=test_dataset, photo_root=photo_root)
+
         self.lpips_fn = LearnedPerceptualImagePatchSimilarity(net_type="alex").to(device)
 
         self.model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").to(device)
@@ -172,16 +175,14 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                 prompt = data["caption"]
                 if self.custom_prompt != "":
                     prompt = self.custom_prompt.format(label=data["label"])
-
                 with torch.no_grad():
                     img_gen = pipe(
                         prompt,
                         negative_prompt=NEGATIVE_PROMPT,
                         image=sketch_pil,
-                        num_inference_steps=40,
+                        num_inference_steps=self.num_inference_steps,
                         **scale_kwargs,
                     ).images[0]
-
                 img_gen.save(os.path.join(category_path, f"{label}_{idx}.png"))
 
     def extract_features(self, image_root, test_labels):
@@ -315,15 +316,13 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
             prompt = data["caption"]
             if self.custom_prompt != "":
                 prompt = self.custom_prompt.format(label=data["label"])
-
-
             with torch.no_grad():
                 if self.generate_baseline_samples:
                     img_base = self.builder.baseline_pipe(
                         prompt,
                         negative_prompt=NEGATIVE_PROMPT,
                         image=sketch_pil,
-                        num_inference_steps=40,
+                        num_inference_steps=self.num_inference_steps,
                         **scale_kwargs,
                     ).images[0]
                 if self.generate_custom_samples:
@@ -331,7 +330,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                         prompt,
                         negative_prompt=NEGATIVE_PROMPT,
                         image=sketch_pil,
-                        num_inference_steps=40,
+                        num_inference_steps=self.num_inference_steps,
                         **scale_kwargs,
                     ).images[0]
 
@@ -368,17 +367,25 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
             avg_lpips_baseline = np.mean([r["lpips_base"] for r in detailed_results]).item()
             print(f"Average CLIP Baseline: {avg_clip_baseline:.4f}")
             print(f"Average LPIPS Baseline: {avg_lpips_baseline:.4f}")
-            print(f"FID Baseline: {self.fid_baseline.compute().item():.4f}")
-            baseline = {"CLIP": avg_clip_baseline, "LPIPS": avg_lpips_baseline,
+            if os.getenv('GITHUB_ACTIONS') == 'true':
+                print("Skipping FID Baseline in CI environment.")
+                baseline = {"CLIP": avg_clip_baseline, "LPIPS": avg_lpips_baseline}
+            else:
+                print(f"FID Baseline: {self.fid_baseline.compute().item():.4f}")
+                baseline = {"CLIP": avg_clip_baseline, "LPIPS": avg_lpips_baseline,
                         "FID": self.fid_baseline.compute().item()}
         if self.generate_custom_samples:
             avg_clip_custom = np.mean(scores_custom_list).item()
             avg_lpips_custom = np.mean([r["lpips_custom"] for r in detailed_results]).item()
             print(f"Average CLIP Custom: {avg_clip_custom:.4f}")
             print(f"Average LPIPS Custom: {avg_lpips_custom:.4f}")
-            print(f"FID Custom: {self.fid_custom.compute().item():.4f}")
-            custom_lora = {"CLIP": avg_clip_custom, "LPIPS": avg_lpips_custom,
-                           "FID": self.fid_custom.compute().item()}
+            if os.getenv('GITHUB_ACTIONS') == 'true':
+                print("Skipping FID Custom in CI environment.")
+                custom_lora = {"CLIP": avg_clip_custom, "LPIPS": avg_lpips_custom}
+            else:
+                print(f"FID Custom: {self.fid_custom.compute().item():.4f}")
+                custom_lora = {"CLIP": avg_clip_custom, "LPIPS": avg_lpips_custom,
+                               "FID": self.fid_custom.compute().item()}
         stats = {
             "baseline": baseline,
             "custom_lora": custom_lora
@@ -389,6 +396,9 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                        adapter_conditioning=0.8, guidance=8.0):
         # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         """Compute per-class PRDC for custom and baseline generated features."""
+        if os.getenv('GITHUB_ACTIONS') == 'true':
+            print("Skipping PRDC generation and calculation in CI environment.")
+            return {}
         if new_generation:
             print("Generating new samples for PRDC evaluation...")
             self.generate_samples(
@@ -404,13 +414,13 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         test_labels = sorted({test_dataset[i]["label"] for i in range(len(test_dataset))})
 
         real_feats = self.extract_features(photo_root, test_labels)
-        np.save("real_features.npy", real_feats)
+        # np.save("real_features.npy", real_feats)
 
         fake_feats_custom = self.extract_features(self.eval_root_custom, test_labels)
-        np.save("fake_features_custom.npy", fake_feats_custom)
+        # np.save("fake_features_custom.npy", fake_feats_custom)
 
         fake_feats_baseline = self.extract_features(self.eval_root_baseline, test_labels)
-        np.save("fake_features_baseline.npy", fake_feats_baseline)
+        # np.save("fake_features_baseline.npy", fake_feats_baseline)
 
         per_label_results = {}
         for label in test_labels:
@@ -472,15 +482,6 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
 
                 if i == 0:
                     ax.set_title(cols[j], fontsize=16, fontweight="bold")
-
-                if j == 0:
-                    ax.text(
-                        10,
-                        30,
-                        f"Prompt: {res['label']}",
-                        color="white",
-                        backgroundcolor="black",
-                    )
 
         plt.tight_layout()
         plt.savefig(save_path)

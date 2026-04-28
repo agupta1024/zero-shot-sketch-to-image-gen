@@ -1,5 +1,6 @@
 """Model assembly utilities for SD, Adapter/ControlNet, and LoRA pipelines."""
 
+import os
 import torch
 from diffusers import (
     AutoencoderKL,
@@ -96,7 +97,10 @@ class ModelBuilder:  # pylint: disable=too-many-instance-attributes
         self.set_base_parameter_count()
 
         self.unet = get_peft_model(self.unet, self.lora_config)
-        self.controlnet_adapter.requires_grad_(True)
+        if os.getenv('GITHUB_ACTIONS') == 'true':
+            self.controlnet_adapter.requires_grad_(False)
+        else:
+            self.controlnet_adapter.requires_grad_(True)
         self.controlnet_adapter.to(self.dtype)
 
     def set_base_parameter_count(self):
@@ -193,6 +197,7 @@ class ModelBuilder:  # pylint: disable=too-many-instance-attributes
                 adapter_path,
                 torch_dtype=self.dtype,
             )
+            print(f" ********* Loading adapter from {adapter_path}...")
             pipe = StableDiffusionAdapterPipeline.from_pipe(
                 pipe,
                 adapter=adapter,

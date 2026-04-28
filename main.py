@@ -48,9 +48,9 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
                         help="Train oracle model to create checkpoints")
     parser.add_argument("--guidance", type=float, default=5.0,
                         help="CFG strength")
-    parser.add_argument("--num_epochs", type=int, default=2,
+    parser.add_argument("--num_epochs", type=int, default=12,
                         help="Number of training epochs")
-    parser.add_argument("--num_train_classes", type=int, default=2,
+    parser.add_argument("--num_train_classes", type=int, default=100,
                         help="Number of training classes")
     parser.add_argument("--adapter_conditioning", type=float, default=0.8,
                         help="Adapter conditioning strength")
@@ -65,11 +65,9 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
 
     args = parser.parse_args()
     load_pretrained = not args.train_model
-    if os.getenv('GITHUB_ACTIONS') == 'true':
-        load_pretrained = False
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     batch_size = 8
-    num_test_classes = 2
+    num_test_classes = 20
 
     sd_model = "runwayml/stable-diffusion-v1-5"
     controlnet_checkpoint = "lllyasviel/sd-controlnet-canny"
@@ -90,14 +88,25 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
         }
     )
 
-    # ##################  Dataset Preparation #########################
-    data_path = Path("./kaggle_data/").resolve()
-    photo_dir = f'{data_path}/sketchy/mini_dataset/photo/tx_000100000000'
-    sketch_dir = f'{data_path}/sketchy/mini_dataset/sketch/tx_000100000000'
 
+    data_path = Path("./kaggle_data/sketchy/").resolve()
+    photo_dir = f'{data_path}/photo/tx_000100000000'
+    sketch_dir = f'{data_path}/sketch/tx_000100000000'
+    num_train_classes = args.num_train_classes
+
+    # Load smaller config settings for CI runs to ensure they complete in time
+    if os.getenv('GITHUB_ACTIONS') == 'true':
+        load_pretrained = True
+        photo_dir = f'{data_path}/mini_dataset/photo/tx_000100000000'
+        sketch_dir = f'{data_path}/mini_dataset/sketch/tx_000100000000'
+        num_train_classes = 1
+        num_test_classes = 1
+
+
+    # ##################  Dataset Preparation #########################
     dataset_obj = ZeroShotSketchDataset(photo_dir=photo_dir,sketch_dir=sketch_dir,device=device)
     train_classes, test_classes = dataset_obj.get_train_test_split(dataset_obj.sketch_dir,
-                                                                   n_train=args.num_train_classes,
+                                                                   n_train=num_train_classes,
                                                                    n_test=num_test_classes)
     train_dataset = SketchDataset(photo_dir=photo_dir,
                                   sketch_dir=sketch_dir,
@@ -110,38 +119,68 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
     # ################################################################
 
     # ################# Model Building & Training ##################
-    lora_cfg = LoraConfig(
+    base_lora_config = LoraConfig(
         r=args.lora_r,
         lora_alpha=2*args.lora_r,
         target_modules=["to_k", "to_q", "to_v","to_out.0",
                         "ff.net.0.proj", "ff.net.2",
                         "conv1", "conv2", "conv_shortcut"],
     )
+    lora_config = base_lora_config
+    model_dtype = torch.float32
+    num_epochs = args.num_epochs
+    num_samples_per_class = 100
+    num_inference_steps = 40
+
+    if os.getenv('GITHUB_ACTIONS') == 'true':
+        load_pretrained = False
+        model_dtype = torch.float16
+        num_epochs = 1
+        batch_size = 2
+        num_samples_per_class = 1
+        num_inference_steps = 5
+
+        ci_lora_config = LoraConfig(
+            r=4,
+            lora_alpha=2*4,
+            target_modules=["to_q", "to_v"],
+        )
+        lora_config = ci_lora_config
+
+    lora_cfg = lora_config
+    saved_controlnet_adapter_dir = Path("./controlnet_adapter-sketch-model").resolve()
+    lora_sketch_model_dir = Path("./lora-sketch-model").resolve()
     model_params = {'SD_MODEL': sd_model,
                     'CONTROLNET_CHECKPOINT': controlnet_checkpoint,
                     'ADAPTER_CHECKPOINT': adapter_checkpoint,
-                    'SAVED_CONTROLNET': "./controlnet_adapter-sketch-model",
-                    'SAVED_ADAPTER': "./controlnet_adapter-sketch-model",
-                    'SAVED_LORA': "./lora-sketch-model",
-                    'dtype': torch.float32,
+                    'SAVED_CONTROLNET': saved_controlnet_adapter_dir,
+                    'SAVED_ADAPTER': saved_controlnet_adapter_dir,
+                    'SAVED_LORA': lora_sketch_model_dir,
+                    'dtype': model_dtype,
                     }
     builder = ModelBuilder(model_params, device, lora_cfg,
                            load_pretrained=load_pretrained,load_adapter=True)
     builder.print_trainable_parameters()
-
-    if not load_pretrained:
-        # Run Training
-        trainer = ModelTraining(builder, learning_rate=args.lr,
-                                adapter_conditioning=args.adapter_conditioning,
-                                guidance=args.guidance)
-        trainer.train(train_dataset, val_dataset=test_dataset,
-                      load_adapter=True, batch_size=batch_size,
-                      num_epochs=args.num_epochs)
+    # if not load_pretrained:
+    #     # Run Training
+    #     trainer = ModelTraining(builder, learning_rate=args.lr,
+    #                             adapter_conditioning=args.adapter_conditioning,
+    #                             guidance=args.guidance)
+    #     trainer.train(train_dataset, val_dataset=test_dataset,
+    #                   load_adapter=True, batch_size=batch_size,
+    #                   num_epochs=num_epochs)
 
     # #################### Run Evaluation #####################
     # Load the best model checkpoint for evaluation
-    builder = ModelBuilder(model_params, device, lora_cfg,
+    if os.getenv('GITHUB_ACTIONS') == 'true':
+        del builder
+        torch.cuda.empty_cache()
+        gc.collect()
+        lora_cfg = base_lora_config
+        builder = ModelBuilder(model_params, device, lora_cfg,
                            load_pretrained=True,load_adapter=True)
+        builder.print_trainable_parameters()
+
     builder.unet.eval()
     builder.controlnet_adapter.eval()
 
@@ -152,11 +191,12 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
                               generate_custom_samples=True,generate_baseline_samples=True,
                               test_dataset=test_dataset, photo_root=photo_dir,
                               adapter_conditioning=args.adapter_conditioning,
-                              num_samples_per_class=2,device=device)
+                              num_samples_per_class=num_samples_per_class,device=device,
+                              num_inference_steps=num_inference_steps)
 
-    score = metrics.evaluate_model(test_dataset, num_samples=2, guidance=args.guidance)
-    # _ = metrics.calculate_prdc(test_dataset, photo_root=photo_dir,
-    #                            guidance=args.guidance, new_generation=False)
+    score = metrics.evaluate_model(test_dataset, num_samples=num_samples_per_class, guidance=args.guidance)
+    _ = metrics.calculate_prdc(test_dataset, photo_root=photo_dir,
+                               guidance=args.guidance, new_generation=False)
 
     report_path = f"./ablation_results/final_report_comparison_{args.run_name}.png"
     metrics.save_comparison_grid(score[0], report_path)
