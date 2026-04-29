@@ -225,10 +225,11 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
 
     report_path = f"./ablation_results/final_report_comparison_{args.run_name}.png"
     metrics.save_comparison_grid(score[0], report_path)
-    json_path = f"./ablation_results/final_report_{args.run_name}.json"
-    with open(json_path, "w", encoding='utf-8') as f:
-        json.dump(score[1], f, indent=4)
-    print(f"Final Report for {args.run_name}: {score[1]}")
+    if os.getenv('GITHUB_ACTIONS') != 'true':
+        json_path = f"./ablation_results/final_report_{args.run_name}.json"
+        with open(json_path, "w", encoding='utf-8') as f:
+            json.dump(score[1], f, indent=4)
+        print(f"Final Report for {args.run_name}: {score[1]}")
 
     del builder
     torch.cuda.empty_cache()
