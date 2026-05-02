@@ -89,13 +89,14 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                 use_canny=use_canny,
             )
 
-        if calculate_metrics and not os.getenv('GITHUB_ACTIONS') == 'true':
-            self.calculate_fid(test_dataset=test_dataset, photo_root=photo_root)
-        self.lpips_fn = LearnedPerceptualImagePatchSimilarity(net_type="alex").to(device)
+        if not os.getenv('GITHUB_ACTIONS') == 'true':
+            if calculate_metrics:
+                self.calculate_fid(test_dataset=test_dataset, photo_root=photo_root)
+            self.lpips_fn = LearnedPerceptualImagePatchSimilarity(net_type="alex").to(device)
 
-        self.model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").to(device)
-        self.processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
-        self.model.eval()
+            self.model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").to(device)
+            self.processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+            self.model.eval()
 
     def add_to_fid(self, class_path, metric_obj, is_real=True):
         """Load images from a class directory and update FID state."""

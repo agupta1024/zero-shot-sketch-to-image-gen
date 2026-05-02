@@ -1,17 +1,25 @@
 ## Project Structure
 
-# Sketch-to-Photo Synthesis: Zero-Shot Generalization with ControlNet & LoRA
+# Fine-Tuning the Imagination: LoRA for Zero-Shot Sketch-to-Photo Synthesis
 
-This repository implements a pipeline that converts free-hand sketches into photographic images by combining Stable Diffusion (v1.5), ControlNet/T2I-Adapter for structural guidance, and LoRA adapters for domain-specific appearance.
+This repository provides the framework for achieving high-fidelity, zero-shot sketch-to-photo synthesis using high-rank LoRA adaptation ($r=64$) on Stable Diffusion v1.5.
 
 **Highlights**
-- Zero-shot generalization across unseen categories
-- Dual-conditioning (structure via ControlNet / texture via LoRA)
+- High-Rank Structural Control: Leverages LoRA rank $r=64$ to enforce strict geometric adherence to human-drawn sketches.
+- Zero-Shot Generalisation: Evaluated on 20 unseen categories from the Sketchy Database.
+- Dual-conditioning (structure via T2I-Adapter / texture via LoRA)
 - Metrics and evaluation (FID / CLIP / LPIPS) with W&B logging
 
 **Quickstart**
 
-1. Create and activate a Python environment (recommended):
+1: Clone Repository
+
+```bash
+git clone https://github.com/UCL-ELEC0135/new-assignment-agupta1024.git path/to/project
+cd path/to/project
+```
+
+2. Create and activate a Python environment (recommended):
 
 	```bash
 	python3 -m venv .venv
@@ -25,28 +33,39 @@ This repository implements a pipeline that converts free-hand sketches into phot
 2. Run the entry point (training or inference is selected via `main.py` arguments):
 
 	```bash
-	python3 main.py
+	python3 main.py --train_model
+ 	# Only in GitHub CI runs
+	# python3 main.py
 	```
 
 Repository layout (important folders)
 
-- `main.py` — entry point for training / evaluation / inference
-- `src/` — model, builder, training and evaluation code
-- `prepare_dataset/` — dataset preparation scripts for TU-Berlin / Sketchy
-- `generated_samples/` — produced images (baseline and custom LoRA runs)
-- `eval_outputs/` — evaluation outputs and fake images used for metrics
-- `ablation_results/` — numeric experiment results used in reports
-- `lora-sketch-model/`, `controlnet-*-model/` — model weights and adapters
-
-Running experiments
-
-- Experiments are tracked with Weights & Biases (W&B). To enable logging, set `WANDB_API_KEY` in your environment.
-- Use `main.py` flags and the project `src/train.py` to configure training hyperparameters. Example configs and runs are present in `wandb/` and `ablation_results/`.
+```
+new-assignment-agupta1024/
+│
+├── main.py                          # entry point for training / evaluation / inference
+├── requirements.txt                 # Python package dependencies
+├── environment.yml                  # Conda environment specification
+│
+├── src/
+│   ├── model/                       # model builder, training, evaluation and inference code
+│   │	├── builder.py
+│   │	├── train.py
+│   │	├── evaluator.py
+│   │	└── inference.py
+│   └── prepare_dataset              # dataset preparation scripts for Sketchy
+│   	└── dataset.py
+├── lora-sketch-model/               # LoRA model weights
+├── controlnet_adapter-sketch-model/ # Adapter weights
+└── kaggle_data/sketchy              
+	├── mini_dataset                 # mini-dataset stored for CI runs
+	├── photo/tx_000100000000        # expected complete dataset from Sketchy (used in runs)
+	└── sketch/tx_000100000000        
+```
 
 Data
 
-- Original dataset live under `kaggle_data/`.
-- Expected layout includes sketch inputs and resized photo collections used for training.
+- [Sketchy](https://www.kaggle.com/datasets/dhananjayapaliwal/fulldataset/data).
 
 Results & outputs
 
