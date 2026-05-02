@@ -58,7 +58,7 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
                         help="Learning rate")
     parser.add_argument("--lora_r", type=int, default=64,
                         help="LoRA rank")
-    parser.add_argument("--run_name", type=str, default="default_run",
+    parser.add_argument("--run_name", type=str, default="final_run",
                         help="Run name for wandb")
     parser.add_argument("--proj_name", type=str, default="zsig-sketchy-lora",
                         help="Project name for wandb")
@@ -166,6 +166,7 @@ def main():  # pylint: disable=too-many-locals,too-many-statements
         load_adapter=True,
     )
     builder.print_trainable_parameters()
+
     if not load_pretrained:
         # Run Training
         trainer = ModelTraining(builder, learning_rate=args.lr,

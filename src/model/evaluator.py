@@ -3,13 +3,11 @@
 import os
 from datetime import datetime
 
-import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from PIL import Image
 from prdc import compute_prdc
-from skimage import metrics as sk_metrics
 from torchmetrics.image.fid import FrechetInceptionDistance
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 from torchvision import transforms
@@ -36,8 +34,8 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         generate_baseline_samples=False,
         test_dataset=None,
         photo_root=None,
-        adapter_conditioning=1.0,
-        guidance=8.0,
+        adapter_conditioning=0.8,
+        guidance=5.0,
         num_samples_per_class=100,
         device="cuda",
         calculate_metrics=True,
@@ -93,7 +91,6 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
 
         if calculate_metrics and not os.getenv('GITHUB_ACTIONS') == 'true':
             self.calculate_fid(test_dataset=test_dataset, photo_root=photo_root)
-
         self.lpips_fn = LearnedPerceptualImagePatchSimilarity(net_type="alex").to(device)
 
         self.model = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").to(device)
@@ -145,8 +142,8 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         test_dataset,
         save_root,
         num_samples_per_class,
-        adapter_conditioning=1.0,
-        guidance=8.0,
+        adapter_conditioning=0.8,
+        guidance=5.0,
         use_custom=True,
         use_canny=False,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -181,6 +178,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                 prompt = data["caption"]
                 if self.custom_prompt != "":
                     prompt = self.custom_prompt.format(label=data["label"])
+
                 with torch.no_grad():
                     img_gen = pipe(
                         prompt,
@@ -189,7 +187,12 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
                         num_inference_steps=self.num_inference_steps,
                         **scale_kwargs,
                     ).images[0]
-                img_gen.save(os.path.join(category_path, f"{label}_{idx}.png"))
+
+                    combined = Image.new('RGB', (512*2, 512))
+                    combined.paste(sketch_pil.resize((512, 512)), (0, 0))
+                    combined.paste(img_gen.resize((512, 512)), (512, 0))
+
+                    combined.save(os.path.join(category_path, f"{label}_{idx}.png"))
 
     def extract_features(self, image_root, test_labels):
         """Extract normalized CLIP image features for each label directory."""
@@ -239,7 +242,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
 
         return label_features
 
-    def calculate_metrics(self, generated_image, prompt):
+    def calculate_clip_score(self, generated_image, prompt):
         """Compute CLIP cosine similarity between generated image and prompt."""
         try:
             inputs = self.processor(
@@ -264,22 +267,11 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
             print(f"Manual Metrics Error: {error}")
             return 0.0
 
-    def calculate_ssim(self, sketch_pil, generated_pil):
-        """Measure structural alignment between sketch and generated image."""
-        s_np = np.array(sketch_pil.convert("L").resize((256, 256)))
-        g_np = np.array(generated_pil.convert("L").resize((256, 256)))
-
-        canny_fn = getattr(cv2, "Canny")
-        g_edges = canny_fn(g_np, 100, 200)
-
-        score, _ = sk_metrics.structural_similarity(s_np, g_edges, full=True)
-        return score
-
     def calculate_lpips(self, img_a_pil, img_b_pil):
         """Compute LPIPS between two PIL images (lower is better)."""
         transform = transforms.Compose(
             [
-                transforms.Resize((256, 256)),
+                transforms.Resize((512, 512)),
                 transforms.ToTensor(),
                 transforms.Normalize([0.5], [0.5]),
             ]
@@ -293,7 +285,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         test_dataset,
         num_samples=100,
         adapter_conditioning=0.8,
-        guidance=8.0,
+        guidance=5.0,
         use_canny=False,
     ):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-statements
         """Run evaluation loop and report summary metrics for baseline/custom."""
@@ -322,6 +314,8 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
             prompt = data["caption"]
             if self.custom_prompt != "":
                 prompt = self.custom_prompt.format(label=data["label"])
+
+
             with torch.no_grad():
                 if self.generate_baseline_samples:
                     img_base = self.builder.baseline_pipe(
@@ -345,11 +339,11 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
             lpips_custom, clip_c = None, None
             if self.generate_baseline_samples:
                 lpips_base = self.calculate_lpips(img_base, real_photo_pil)
-                clip_b = self.calculate_metrics(img_base, prompt)
+                clip_b = self.calculate_clip_score(img_base, prompt)
                 scores_baseline_list.append(clip_b)
             if self.generate_custom_samples:
                 lpips_custom = self.calculate_lpips(img_custom, real_photo_pil)
-                clip_c = self.calculate_metrics(img_custom, prompt)
+                clip_c = self.calculate_clip_score(img_custom, prompt)
                 scores_custom_list.append(clip_c)
             images = [sketch_pil]
             if self.generate_baseline_samples:
@@ -402,7 +396,7 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         return detailed_results, stats
 
     def calculate_prdc(self, test_dataset, photo_root, new_generation=False,
-                       adapter_conditioning=0.8, guidance=8.0):
+                       adapter_conditioning=0.8, guidance=5.0):
         # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         """Compute per-class PRDC for custom and baseline generated features."""
         if os.getenv('GITHUB_ACTIONS') == 'true':
@@ -423,67 +417,84 @@ class AdvancedMetrics:  # pylint: disable=too-many-instance-attributes
         test_labels = sorted({test_dataset[i]["label"] for i in range(len(test_dataset))})
 
         real_feats = self.extract_features(photo_root, test_labels)
-        # np.save("real_features.npy", real_feats)
+        np.save("real_features.npy", real_feats)
 
-        fake_feats_custom = self.extract_features(self.eval_root_custom, test_labels)
-        # np.save("fake_features_custom.npy", fake_feats_custom)
+        if self.generate_custom_samples:
+            fake_feats_custom = self.extract_features(self.eval_root_custom, test_labels)
+            np.save("fake_features_custom.npy", fake_feats_custom)
 
-        fake_feats_baseline = self.extract_features(self.eval_root_baseline, test_labels)
-        # np.save("fake_features_baseline.npy", fake_feats_baseline)
+        if self.generate_baseline_samples:
+            fake_feats_baseline = self.extract_features(self.eval_root_baseline, test_labels)
+            np.save("fake_features_baseline.npy", fake_feats_baseline)
 
         per_label_results = {}
         for label in test_labels:
-            if label not in real_feats or label not in fake_feats_custom:
+            if label not in real_feats:
                 continue
 
             real_feats_n = np.array(real_feats[label])
             if real_feats_n.ndim == 1:
                 real_feats_n = real_feats_n.reshape(self.num_samples_per_class, -1)
 
-            fake_feats_n = np.array(fake_feats_custom[label])
-            if fake_feats_n.ndim == 1:
-                fake_feats_n = fake_feats_n.reshape(self.num_samples_per_class, -1)
-
-            fake_feats_baseline_n = np.array(fake_feats_baseline[label])
-            if fake_feats_baseline_n.ndim == 1:
-                fake_feats_baseline_n = fake_feats_baseline_n.reshape(
-                    self.num_samples_per_class,
-                    -1,
+            metrics_b, metrics_c = None, None
+            if self.generate_custom_samples:
+                fake_feats_n = np.array(fake_feats_custom[label])
+                if fake_feats_n.ndim == 1:
+                    fake_feats_n = fake_feats_n.reshape(self.num_samples_per_class, -1)
+                metrics_c = compute_prdc(
+                    real_features=real_feats_n,
+                    fake_features=fake_feats_n,
+                    nearest_k=5,
+                )
+                print(
+                    f"[{label}] Precision: {metrics_c['precision']:.4f}, "
+                    f"Recall: {metrics_c['recall']:.4f}"
                 )
 
-            metrics_c = compute_prdc(
-                real_features=real_feats_n,
-                fake_features=fake_feats_n,
-                nearest_k=5,
-            )
-            metrics_b = compute_prdc(
-                real_features=real_feats_n,
-                fake_features=fake_feats_baseline_n,
-                nearest_k=5,
-            )
-
+            if self.generate_baseline_samples:
+                fake_feats_baseline_n = np.array(fake_feats_baseline[label])
+                if fake_feats_baseline_n.ndim == 1:
+                    fake_feats_baseline_n = fake_feats_baseline_n.reshape(
+                        self.num_samples_per_class,
+                        -1,
+                    )
+                metrics_b = compute_prdc(
+                    real_features=real_feats_n,
+                    fake_features=fake_feats_baseline_n,
+                    nearest_k=5,
+                )
+                print(
+                    f"[{label}] Precision: {metrics_b['precision']:.4f}, "
+                    f"Recall: {metrics_b['recall']:.4f}"
+                )
             per_label_results[label] = {"custom": metrics_c, "baseline": metrics_b}
-            print(
-                f"[{label}] Precision: {metrics_c['precision']:.4f}, "
-                f"Recall: {metrics_c['recall']:.4f}"
-            )
 
         return per_label_results
 
     def save_comparison_grid(self, results, save_path="results_grid.png"):
         """Save side-by-side sketch/baseline/custom comparison grid image."""
+        print("Generating comparison grid...")
         if os.getenv('GITHUB_ACTIONS') == 'true':
-            print("Skipping comparison grid generation in CI environment.")
+            # print("Skipping comparison grid generation in CI environment.")
             return
-        num_samples = len(results)
-        _, axes = plt.subplots(num_samples, 3, figsize=(15, 5 * num_samples))
+        num_samples = min(len(results), 10)
         cols = ["Input Sketch"]
         if self.generate_baseline_samples:
-            cols = cols + ["Baseline (SD 1.5)"]
+            cols = cols + ["Baseline (Adapter Only)"]
         if self.generate_custom_samples:
-            cols = cols + ["My Model (LoRA)"]
+            cols = cols + ["Our Model (LoRA)"]
+
+        num_cols = len(cols)
+        _, axes = plt.subplots(
+            num_samples,
+            num_cols,
+            figsize=(5 * num_cols, 5 * num_samples),
+            squeeze=False
+        )
 
         for i, res in enumerate(results):
+            if i == 10:
+                break
             for j, img in enumerate(res["images"]):
                 ax = axes[i, j] if num_samples > 1 else axes[j]
                 if j == 0:

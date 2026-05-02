@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+from pathlib import Path
 import torch
 from diffusers import (
     AutoencoderKL,
@@ -159,10 +160,10 @@ class ModelBuilder:  # pylint: disable=too-many-instance-attributes
 
         if load_pretrained:
             self.custom_pipe = self.load_pretrained_pipeline(
-                self.model_parameters["SAVED_CONTROLNET"],
-                self.model_parameters["SAVED_ADAPTER"],
-                self.model_parameters["SAVED_LORA"],
-                tmp_pipe,
+                controlnet_path=self.model_parameters["SAVED_CONTROLNET"],
+                adapter_path=self.model_parameters["SAVED_ADAPTER"],
+                lora_path=self.model_parameters["SAVED_LORA"],
+                pipe=tmp_pipe,
                 load_adapter=load_adapter,
             )
             return self.custom_pipe
@@ -207,6 +208,7 @@ class ModelBuilder:  # pylint: disable=too-many-instance-attributes
                 torch_dtype=self.dtype,
             )
         else:
+            print(f" ********* Loading adapter from {Path(adapter_path).resolve()}...")
             adapter = T2IAdapter.from_pretrained(
                 adapter_path,
                 torch_dtype=self.dtype,

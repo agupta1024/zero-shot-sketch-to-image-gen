@@ -65,6 +65,7 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
         for epoch in range(num_epochs):
             self.unet.train()
             self.controlnet_adapter.train()
+            # pbar = tqdm(train_dataloader, desc=f"Epoch {epoch}")
             progress_bar = tqdm(total=len(train_dataloader))
             progress_bar.set_description(f"Epoch {epoch}")
 
@@ -158,7 +159,7 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
                 optimizer.step()
                 scheduler.step()
                 optimizer.zero_grad()
-
+                # pbar.set_postfix(loss=loss.item())
                 progress_bar.update(1)
                 progress_bar.set_postfix(loss=loss.item())
 
@@ -193,9 +194,9 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
                         ).images[0]
 
                     # Create a combined image (Sketch vs Result)
-                    combined = Image.new('RGB', (256*2, 256))
-                    combined.paste(sketch_pil.resize((256, 256)), (0, 0))
-                    combined.paste(generated.resize((256, 256)), (256, 0))
+                    combined = Image.new('RGB', (512*2, 512))
+                    combined.paste(sketch_pil.resize((512, 512)), (0, 0))
+                    combined.paste(generated.resize((512, 512)), (512, 0))
 
                     val_images.append(
                         wandb.Image(
@@ -210,8 +211,8 @@ class ModelTraining:  # pylint: disable=too-many-instance-attributes
             # 7. Save weights for Inference (disabled to save disk space)
             # self.unet.save_pretrained(f"./checkpoints/lora-epoch-{epoch}")
             # self.controlnet.save_pretrained(f"./checkpoints/controlnet-epoch-{epoch}")
-        #self.unet.save_pretrained("./lora-sketch-model")
-        #self.controlnet_adapter.save_pretrained("./controlnet_adapter-sketch-model")
+        # self.unet.save_pretrained("./lora-sketch-model")
+        # self.controlnet_adapter.save_pretrained("./controlnet_adapter-sketch-model")
 
     def compute_snr(self, noise_scheduler, timesteps):
         """

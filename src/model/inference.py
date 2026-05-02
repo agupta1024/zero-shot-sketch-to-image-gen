@@ -11,7 +11,7 @@ NEGATIVE_PROMPT = (
     "distorted features, uncanny, blurry background, "
     "low quality, extra limbs, watermark, text, uncanny"
 )
-RESIZED_IMG_SIZE = 256
+RESIZED_IMG_SIZE = 512
 
 
 class GenerateImages:  # pylint: disable=too-few-public-methods
