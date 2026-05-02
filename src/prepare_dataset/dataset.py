@@ -7,7 +7,6 @@ import random
 
 import cv2
 import numpy as np
-import torch
 from PIL import Image, ImageOps
 from torchvision import transforms
 
@@ -46,7 +45,7 @@ class SketchDataset(ZeroShotSketchDataset):
         photo_dir,
         device,
         mode="adapter",
-        size=256,
+        size=512,
         class_list=None,
     ):
         super().__init__(sketch_dir, photo_dir, device)
@@ -111,36 +110,47 @@ class SketchDataset(ZeroShotSketchDataset):
         # photo_path, label = self.samples[idx]
         sketch_path, photo_path, label = self.samples[idx]
         sketch = Image.open(sketch_path).convert("L")
-        if self.mode == "controlnet":
-            # ControlNet wants White lines / Black bg
-            sketch = ImageOps.invert(sketch)
-        else:
-            # T2I-Adapter Sketch wants Black lines / White bg
-            pass
+        sketch = ImageOps.invert(sketch)
+        sketch_tensor = transforms.Compose([
+                            transforms.Resize((self.size, self.size)),
+                            transforms.CenterCrop(self.size),
+                            transforms.ToTensor(),
+                        ])(sketch)
         # Load and convert to RGB
         photo = Image.open(photo_path).convert("RGB")
+        photo_tensor = transforms.Compose([
+                            transforms.Resize((self.size, self.size)),
+                            transforms.CenterCrop(self.size),
+                            transforms.ToTensor(),
+                            transforms.Normalize([0.5], [0.5]),
+                        ])(photo)
 
         clean_label = label.replace("_", " ")
         prompt = random.choice(self.complex_templates).format(category=clean_label)
 
         return {
-            "pixel_values": self.transform(photo),
-            "conditioning_pixel_values": self.transform(sketch),
+            "pixel_values": photo_tensor,
+            "conditioning_pixel_values": sketch_tensor,
             "caption": prompt,
             "label": label,
             "p_path": photo_path,
-            'canny_sketch': self.get_canny_sketch(self.transform(photo)),
+            'canny_sketch': self.get_canny_sketch(photo_path),
         }
 
-    def get_canny_sketch(self, pixel_values):
+    def get_canny_sketch(self, image_path):
         """Compute a 3-channel canny map tensor from normalized image tensor."""
-        img = pixel_values.cpu().numpy().transpose(1, 2, 0)
-        img = ((img + 1.0) * 127.5).clip(0, 255).astype(np.uint8)
+        # pylint: disable=no-member
+        img = cv2.imread(image_path)
+        smoothed = cv2.bilateralFilter(img, 15, 120, 120)
+        gray = cv2.cvtColor(smoothed, cv2.COLOR_BGR2GRAY)
 
-        edge = cv2.Canny(img, 100, 200) # pylint: disable=no-member
-        sketch = torch.from_numpy(edge).float().unsqueeze(0) / 255.0
+        kernel = np.ones((3,3), np.uint8)
+        gradient = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, kernel)
+        _, sketch = cv2.threshold(gradient, 20, 255, cv2.THRESH_BINARY)
 
-        return sketch.to(self.device)
+        sketch = cv2.bitwise_not(sketch)
+
+        return sketch
 
 if __name__ == "__main__":
     pass
