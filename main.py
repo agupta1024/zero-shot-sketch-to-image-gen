@@ -30,7 +30,7 @@ def debug_signal_handler(sig, frame):  # pylint: disable=unused-argument
 
 # Register the SIGINT (Ctrl+C) handler
 signal.signal(signal.SIGINT, debug_signal_handler)
-
+os.environ['GITHUB_ACTIONS'] = 'true'
 
 def main():  # pylint: disable=too-many-locals,too-many-statements
     """Main entry point for training and evaluation pipeline."""
