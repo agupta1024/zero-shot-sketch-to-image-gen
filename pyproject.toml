@@ -1,0 +1,23 @@
+[project]
+name = "zero-shot-sketch-to-image-gen"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "accelerate>=1.13.0",
+    "diffusers>=0.37.1",
+    "kaggle>=2.0.0",
+    "lpips>=0.1.4",
+    "matplotlib>=3.10.8",
+    "numpy>=2.4.3",
+    "opencv-python>=4.13.0.92",
+    "peft>=0.18.1",
+    "scikit-image>=0.26.0",
+    "torch>=2.11.0",
+    "torch-fidelity>=0.4.0",
+    "torchmetrics>=1.9.0",
+    "torchvision>=0.26.0",
+    "transformers>=5.4.0",
+    "wandb>=0.25.1",
+]
